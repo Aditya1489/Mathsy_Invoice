@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
-import { Download, FileText, User, BookOpen, GraduationCap, IndianRupee, Calendar, FileSpreadsheet, Trash2, RefreshCw, Search, Filter, ArrowUpDown } from 'lucide-react';
+import { Download, FileText, User, BookOpen, GraduationCap, IndianRupee, Calendar, FileSpreadsheet, Trash2, RefreshCw, Search, Filter, ArrowUpDown, Cloud } from 'lucide-react';
 
 // --- Professional SVG Logo Component ---
 const MathsyLogoSVG = ({ width = 400, height = 200, textColor = "black" }) => {
@@ -169,6 +169,12 @@ function App() {
   const [selectedBoard, setSelectedBoard] = useState('All');
   const [sortBy, setSortBy] = useState('newest');
 
+  // Google Sheets Sync State
+  const [sheetSyncUrl, setSheetSyncUrl] = useState(() => localStorage.getItem('mathsy_sheet_sync_url') || '');
+  const [syncEnabled, setSyncEnabled] = useState(() => localStorage.getItem('mathsy_sheet_sync_enabled') === 'true');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [showSyncSettings, setShowSyncSettings] = useState(false);
+
   // Pre-generate the high-res logo on mount for instant PDF generation later
   React.useEffect(() => {
     const preCacheLogo = async () => {
@@ -290,6 +296,37 @@ function App() {
       };
       img.src = url;
     });
+  };
+
+  const syncToGoogleSheets = async (invoice) => {
+    if (!sheetSyncUrl) return;
+    setIsSyncing(true);
+    try {
+      await fetch(sheetSyncUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          invoiceNo: invoice['Invoice No'],
+          date: invoice['Date'],
+          studentName: invoice['Student Name'],
+          board: invoice['Board'],
+          studentClass: invoice['Class'],
+          period: invoice['Period'],
+          totalFees: invoice['Total Fees (INR)'],
+          paidFees: invoice['Paid Fees (INR)'],
+          pendingFees: invoice['Pending Fees (INR)'],
+          generatedAt: invoice['Generated At'] || invoice.Date
+        })
+      });
+      console.log('Sync request sent to Google Sheet');
+    } catch (err) {
+      console.error('Error syncing to Google Sheet:', err);
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   const generatePDF = async (customData = null) => {
@@ -527,6 +564,11 @@ function App() {
         const updatedInvoices = [newInvoice, ...invoices];
         setInvoices(updatedInvoices);
         localStorage.setItem('mathsy_invoices', JSON.stringify(updatedInvoices));
+
+        // Auto-sync if enabled
+        if (syncEnabled && sheetSyncUrl) {
+          syncToGoogleSheets(newInvoice);
+        }
       }
 
     } catch (error) {
@@ -738,17 +780,78 @@ function App() {
                 {invoices.length} receipt{invoices.length !== 1 ? 's' : ''} generated
               </p>
             </div>
-            {invoices.length > 0 && (
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <button onClick={downloadExcel} className="btn-ledger-action" style={{ background: '#10b981' }} title="Export to Excel">
-                  <FileSpreadsheet size={15} /> <span className="btn-text">Export</span>
-                </button>
-                <button onClick={clearLedger} className="btn-ledger-action" style={{ background: '#ef4444' }} title="Clear All History">
-                  <Trash2 size={15} /> <span className="btn-text">Clear</span>
-                </button>
-              </div>
-            )}
+            <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+              <button 
+                type="button"
+                onClick={() => setShowSyncSettings(!showSyncSettings)} 
+                className="btn-ledger-action" 
+                style={{ 
+                  background: syncEnabled && sheetSyncUrl ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.05)',
+                  border: syncEnabled && sheetSyncUrl ? '1px solid #10b981' : '1px solid var(--glass-border)',
+                  color: syncEnabled && sheetSyncUrl ? '#10b981' : 'var(--text)'
+                }}
+                title="Google Sheets Sync Settings"
+              >
+                <Cloud size={15} /> <span className="btn-text">Sync</span>
+              </button>
+              {invoices.length > 0 && (
+                <>
+                  <button onClick={downloadExcel} className="btn-ledger-action" style={{ background: '#10b981' }} title="Export to Excel">
+                    <FileSpreadsheet size={15} /> <span className="btn-text">Export</span>
+                  </button>
+                  <button onClick={clearLedger} className="btn-ledger-action" style={{ background: '#ef4444' }} title="Clear All History">
+                    <Trash2 size={15} /> <span className="btn-text">Clear</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
+
+          {/* Google Sheets Sync Settings Panel */}
+          {showSyncSettings && (
+            <div style={{
+              background: 'rgba(255,255,255,0.02)',
+              border: '1px solid var(--glass-border)',
+              borderRadius: '16px',
+              padding: '1.25rem',
+              marginBottom: '1rem',
+              animation: 'fadeIn 0.3s ease-out'
+            }}>
+              <h3 style={{ fontSize: '0.9rem', fontWeight: '700', color: 'var(--primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <Cloud size={16} /> Google Sheets Sync Settings
+              </h3>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', lineHeight: '1.4' }}>
+                Automatically push every generated invoice to a Google Sheet. Enter your Google Apps Script Web App URL below:
+              </p>
+              <div className="form-group" style={{ marginBottom: '0.75rem' }}>
+                <input 
+                  type="text" 
+                  placeholder="https://script.google.com/macros/s/.../exec" 
+                  value={sheetSyncUrl} 
+                  onChange={(e) => {
+                    setSheetSyncUrl(e.target.value);
+                    localStorage.setItem('mathsy_sheet_sync_url', e.target.value);
+                  }}
+                  style={{ fontSize: '0.85rem', padding: '0.6rem 0.85rem' }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <input 
+                  type="checkbox" 
+                  id="sync-enabled-check"
+                  checked={syncEnabled} 
+                  onChange={(e) => {
+                    setSyncEnabled(e.target.checked);
+                    localStorage.setItem('mathsy_sheet_sync_enabled', e.target.checked ? 'true' : 'false');
+                  }}
+                  style={{ width: 'auto', cursor: 'pointer' }}
+                />
+                <label htmlFor="sync-enabled-check" style={{ fontSize: '0.8rem', color: 'var(--text)', cursor: 'pointer', margin: 0, textTransform: 'none', fontWeight: '500' }}>
+                  Enable Auto-Sync
+                </label>
+              </div>
+            </div>
+          )}
 
           {invoices.length > 0 && (
             <div className="ledger-controls">
@@ -900,6 +1003,23 @@ function App() {
                       >
                         <RefreshCw size={12} /> Reuse Details
                       </button>
+                      
+                      {sheetSyncUrl && (
+                        <button 
+                          onClick={() => syncToGoogleSheets(inv)}
+                          className="ledger-action-btn refill"
+                          style={{
+                            background: 'rgba(16, 185, 129, 0.15)',
+                            color: '#34d399',
+                            borderColor: 'rgba(16, 185, 129, 0.25)'
+                          }}
+                          title="Sync this invoice to Google Sheets"
+                          disabled={isSyncing}
+                        >
+                          <Cloud size={12} /> Sync Sheet
+                        </button>
+                      )}
+                      
                       <button 
                         onClick={() => {
                           const rawData = inv.rawFormData || {
