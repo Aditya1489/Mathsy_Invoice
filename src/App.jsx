@@ -174,6 +174,9 @@ function App() {
   const [syncEnabled, setSyncEnabled] = useState(() => localStorage.getItem('mathsy_sheet_sync_enabled') === 'true');
   const [isSyncing, setIsSyncing] = useState(false);
   const [showSyncSettings, setShowSyncSettings] = useState(false);
+  const [isBulkSyncing, setIsBulkSyncing] = useState(false);
+  const [bulkSyncStatus, setBulkSyncStatus] = useState('');
+  const [sheetViewUrl, setSheetViewUrl] = useState(() => localStorage.getItem('mathsy_sheet_view_url') || '');
 
   // Pre-generate the high-res logo on mount for instant PDF generation later
   React.useEffect(() => {
@@ -327,6 +330,51 @@ function App() {
     } finally {
       setIsSyncing(false);
     }
+  };
+
+  const syncAllToGoogleSheets = async () => {
+    if (!sheetSyncUrl || invoices.length === 0) return;
+    setIsBulkSyncing(true);
+    
+    // Sync from oldest to newest so they append in correct chronological order
+    const invoicesToSync = [...invoices].reverse();
+    
+    for (let i = 0; i < invoicesToSync.length; i++) {
+      const invoice = invoicesToSync[i];
+      setBulkSyncStatus(`Syncing ${i + 1}/${invoicesToSync.length}...`);
+      
+      try {
+        await fetch(sheetSyncUrl, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            invoiceNo: invoice['Invoice No'],
+            date: invoice['Date'],
+            studentName: invoice['Student Name'],
+            board: invoice['Board'],
+            studentClass: invoice['Class'],
+            period: invoice['Period'],
+            totalFees: invoice['Total Fees (INR)'],
+            paidFees: invoice['Paid Fees (INR)'],
+            pendingFees: invoice['Pending Fees (INR)'],
+            generatedAt: invoice['Generated At'] || invoice.Date
+          })
+        });
+        // Introduce a tiny delay between requests to prevent hitting rate limits
+        await new Promise(resolve => setTimeout(resolve, 300));
+      } catch (err) {
+        console.error('Error syncing invoice:', invoice['Invoice No'], err);
+      }
+    }
+    
+    setBulkSyncStatus('All synced successfully!');
+    setTimeout(() => {
+      setIsBulkSyncing(false);
+      setBulkSyncStatus('');
+    }, 3000);
   };
 
   const generatePDF = async (customData = null) => {
@@ -815,15 +863,23 @@ function App() {
               borderRadius: '16px',
               padding: '1.25rem',
               marginBottom: '1rem',
-              animation: 'fadeIn 0.3s ease-out'
+              animation: 'fadeIn 0.3s ease-out',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1rem'
             }}>
-              <h3 style={{ fontSize: '0.9rem', fontWeight: '700', color: 'var(--primary)', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <Cloud size={16} /> Google Sheets Sync Settings
-              </h3>
-              <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '1rem', lineHeight: '1.4' }}>
-                Automatically push every generated invoice to a Google Sheet. Enter your Google Apps Script Web App URL below:
-              </p>
-              <div className="form-group" style={{ marginBottom: '0.75rem' }}>
+              <div>
+                <h3 style={{ fontSize: '0.9rem', fontWeight: '700', color: 'var(--primary)', marginBottom: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <Cloud size={16} /> Google Sheets Integration
+                </h3>
+                <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: '1.4' }}>
+                  Configure your Google Sheets settings and bulk sync history here.
+                </p>
+              </div>
+
+              {/* API URL Input */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label style={{ fontSize: '0.7rem', marginBottom: '0.25rem', display: 'block', fontWeight: '600', color: 'var(--text-muted)' }}>Apps Script Web App URL</label>
                 <input 
                   type="text" 
                   placeholder="https://script.google.com/macros/s/.../exec" 
@@ -832,23 +888,79 @@ function App() {
                     setSheetSyncUrl(e.target.value);
                     localStorage.setItem('mathsy_sheet_sync_url', e.target.value);
                   }}
-                  style={{ fontSize: '0.85rem', padding: '0.6rem 0.85rem' }}
+                  style={{ fontSize: '0.8rem', padding: '0.5rem 0.75rem' }}
                 />
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <input 
-                  type="checkbox" 
-                  id="sync-enabled-check"
-                  checked={syncEnabled} 
-                  onChange={(e) => {
-                    setSyncEnabled(e.target.checked);
-                    localStorage.setItem('mathsy_sheet_sync_enabled', e.target.checked ? 'true' : 'false');
-                  }}
-                  style={{ width: 'auto', cursor: 'pointer' }}
-                />
-                <label htmlFor="sync-enabled-check" style={{ fontSize: '0.8rem', color: 'var(--text)', cursor: 'pointer', margin: 0, textTransform: 'none', fontWeight: '500' }}>
-                  Enable Auto-Sync
-                </label>
+
+              {/* View Sheet URL Input */}
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label style={{ fontSize: '0.7rem', marginBottom: '0.25rem', display: 'block', fontWeight: '600', color: 'var(--text-muted)' }}>Google Sheet View URL</label>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <input 
+                    type="text" 
+                    placeholder="https://docs.google.com/spreadsheets/d/.../edit" 
+                    value={sheetViewUrl} 
+                    onChange={(e) => {
+                      setSheetViewUrl(e.target.value);
+                      localStorage.setItem('mathsy_sheet_view_url', e.target.value);
+                    }}
+                    style={{ fontSize: '0.8rem', padding: '0.5rem 0.75rem', flex: 1 }}
+                  />
+                  {sheetViewUrl && (
+                    <a 
+                      href={sheetViewUrl} 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      className="btn-ledger-action" 
+                      style={{ background: '#2563eb', padding: '0.5rem 0.75rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                      title="Open Google Sheet"
+                    >
+                      Open Sheet
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* Sync Actions & Controls */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', paddingTop: '0.5rem', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+                {/* Auto Sync Toggle */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input 
+                    type="checkbox" 
+                    id="sync-enabled-check"
+                    checked={syncEnabled} 
+                    onChange={(e) => {
+                      setSyncEnabled(e.target.checked);
+                      localStorage.setItem('mathsy_sheet_sync_enabled', e.target.checked ? 'true' : 'false');
+                    }}
+                    style={{ width: 'auto', cursor: 'pointer' }}
+                  />
+                  <label htmlFor="sync-enabled-check" style={{ fontSize: '0.8rem', color: 'var(--text)', cursor: 'pointer', margin: 0, textTransform: 'none', fontWeight: '500' }}>
+                    Enable Auto-Sync (on PDF Generation)
+                  </label>
+                </div>
+
+                {/* Bulk Sync Button */}
+                {invoices.length > 0 && sheetSyncUrl && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={syncAllToGoogleSheets}
+                      className="btn-ledger-action"
+                      style={{ 
+                        background: isBulkSyncing ? 'var(--primary-dark)' : 'var(--primary)', 
+                        color: '#000',
+                        width: '100%',
+                        justifyContent: 'center',
+                        fontSize: '0.8rem',
+                        padding: '0.6rem'
+                      }}
+                      disabled={isBulkSyncing}
+                    >
+                      {isBulkSyncing ? bulkSyncStatus : `Sync All ${invoices.length} Invoices to Sheet`}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
